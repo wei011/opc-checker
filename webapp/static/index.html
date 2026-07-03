@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一人公司验证器 — 你那个点子，一个人 + AI 扛得住吗？</title>
+<style>
+  :root {
+    --bg:#0a0e23; --card:#131a3a; --card2:#0d1330; --line:rgba(255,255,255,.08);
+    --gold:#e8c35a; --green:#3ecf8e; --amber:#f5a623; --red:#ff6b7a;
+    --text:#eef1ff; --dim:#9aa3c7;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:
+      radial-gradient(700px 400px at 90% -5%, rgba(62,207,142,.10), transparent 60%),
+      radial-gradient(600px 350px at 0% 100%, rgba(232,195,90,.08), transparent 60%),
+      var(--bg);
+    color:var(--text); min-height:100vh; padding:32px 16px 64px;
+  }
+  .wrap { max-width:860px; margin:0 auto; }
+  h1 { font-size:26px; letter-spacing:1px; }
+  h1 .accent { color:var(--gold); }
+  .sub { color:var(--dim); margin:10px 0 24px; font-size:14px; line-height:1.7; }
+  .picker { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+  .chip {
+    border:1px solid var(--line); background:var(--card); color:var(--dim);
+    border-radius:999px; padding:8px 15px; font-size:13.5px; cursor:pointer;
+    transition:all .15s;
+  }
+  .chip:hover { border-color:var(--gold); color:var(--text); }
+  .chip.active { background:var(--gold); color:#1a1400; border-color:var(--gold); font-weight:600; }
+  .controls { display:flex; gap:16px; align-items:center; color:var(--dim); font-size:13px; margin-bottom:22px; }
+  .controls input { width:64px; background:var(--card); border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:5px 8px; font-size:13px; text-align:center; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px; margin-bottom:16px; }
+  .verdict { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  .verdict .big { font-size:21px; font-weight:700; }
+  .verdict.ok .big { color:var(--green); }
+  .verdict.warn .big { color:var(--amber); }
+  .verdict.no .big { color:var(--red); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:18px; }
+  .stat { background:var(--card2); border-radius:10px; padding:14px; }
+  .stat .v { font-size:22px; font-weight:700; color:var(--gold); }
+  .stat .k { font-size:12px; color:var(--dim); margin-top:4px; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th { text-align:left; color:var(--dim); font-weight:500; padding:8px 6px; border-bottom:1px solid var(--line); }
+  td { padding:9px 6px; border-bottom:1px solid var(--line); }
+  .barcell { min-width:130px; }
+  .bar { height:8px; border-radius:4px; background:rgba(255,255,255,.07); overflow:hidden; }
+  .bar i { display:block; height:100%; border-radius:4px; }
+  .t-main { color:var(--red); } .t-copilot { color:var(--amber); }
+  .t-assist { color:var(--gold); } .t-human { color:var(--green); }
+  .foot { color:var(--dim); font-size:12px; line-height:1.8; margin-top:26px; }
+  .foot a { color:var(--gold); }
+  @media (max-width:600px){ .hide-sm{ display:none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🏢 一人公司<span class="accent">验证器</span></h1>
+  <p class="sub">七部门发文说要「加快培育人工智能一人公司」。你的那个点子，拆成岗位、逐个对照
+    774 职业的学术暴露度数据（AIOE），算算一个人 + AI 到底扛不扛得住。<br>
+    ⚠️ 暴露度 ≠ 失业判决书；本工具是研究玩具，不构成创业建议。</p>
+
+  <div class="picker" id="picker"></div>
+  <div class="controls">
+    <label>你每周可投入 <input id="hours" type="number" value="50" min="10" max="100"> 小时</label>
+    <label>业务量 × <input id="scale" type="number" value="1.0" min="0.2" max="3" step="0.1"></label>
+  </div>
+
+  <div id="result"></div>
+
+  <p class="foot">
+    数据：Language Modeling AIOE（Felten, Raj &amp; Seamans, 2021，774 职业）·
+    折算系数与岗位蓝图全部开源可改 ·
+    <a href="https://github.com/wei011/opc-checker" target="_blank">GitHub: wei011/opc-checker</a>
+  </p>
+</div>
+<script>
+let TYPES = [], current = null;
+
+const tierClass = t => t.includes('主力') ? 't-main' : t.includes('副驾') ? 't-copilot' : t.includes('辅助') ? 't-assist' : 't-human';
+const barColor = p => p >= 80 ? 'var(--red)' : p >= 60 ? 'var(--amber)' : p >= 40 ? 'var(--gold)' : 'var(--green)';
+
+async function init() {
+  TYPES = await (await fetch('/api/types')).json();
+  const picker = document.getElementById('picker');
+  picker.innerHTML = TYPES.map(t =>
+    `<button class="chip" data-key="${t.key}" title="${t.desc}">${t.name}</button>`).join('');
+  picker.addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    current = b.dataset.key; render();
+  });
+  document.getElementById('hours').addEventListener('change', render);
+  document.getElementById('scale').addEventListener('change', render);
+  current = TYPES[0].key;
+  render();
+}
+
+async function render() {
+  document.querySelectorAll('.chip').forEach(c =>
+    c.classList.toggle('active', c.dataset.key === current));
+  const hours = document.getElementById('hours').value || 50;
+  const scale = document.getElementById('scale').value || 1;
+  const r = await (await fetch(`/api/check?type=${current}&hours=${hours}&scale=${scale}`)).json();
+  const cls = r.verdict_emoji === '✅' ? 'ok' : r.verdict_emoji === '⚠️' ? 'warn' : 'no';
+  const rows = r.roles.map(x => `
+    <tr>
+      <td>${x.role}${x.onsite ? ' 📍' : ''}</td>
+      <td class="hide-sm" style="color:var(--dim)">${x.occupation_zh}</td>
+      <td class="barcell"><div class="bar"><i style="width:${x.exposure_pct}%;background:${barColor(x.exposure_pct)}"></i></div></td>
+      <td>${x.exposure_pct.toFixed(1)}</td>
+      <td class="${tierClass(x.tier)}">${x.tier}</td>
+      <td>${x.hours}h → <b>${x.residual_hours}h</b></td>
+    </tr>`).join('');
+  document.getElementById('result').innerHTML = `
+    <div class="card">
+      <div class="verdict ${cls}">
+        <span style="font-size:34px">${r.verdict_emoji}</span>
+        <div>
+          <div class="big">${r.verdict}</div>
+          <div style="color:var(--dim);font-size:13px;margin-top:4px">${r.business} —— ${r.desc}</div>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="v">${r.headcount_equivalent} 人</div><div class="k">这门生意的正常人力配置</div></div>
+        <div class="stat"><div class="v">${r.leverage}×</div><div class="k">AI 人力杠杆</div></div>
+        <div class="stat"><div class="v">${r.total_hours}h → ${r.residual_hours}h</div><div class="k">AI 接管后剩给你的周工时</div></div>
+        <div class="stat"><div class="v">${Math.round(r.load_ratio*100)}%</div><div class="k">你的负载率（${r.founder_hours}h/周 可用）</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <table>
+        <tr><th>岗位</th><th class="hide-sm">对应职业</th><th>AI 暴露度</th><th></th><th>定位</th><th>工时压缩</th></tr>
+        ${rows}
+      </table>
+      <p style="color:var(--dim);font-size:12px;margin-top:10px">📍 = 现场岗：必须本人到场/出镜，暴露度再高也按「真人必须干」计。</p>
+    </div>`;
+}
+init();
+</script>
+</body>
+</html>
